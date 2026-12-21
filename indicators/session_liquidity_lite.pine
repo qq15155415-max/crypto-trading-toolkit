@@ -1,0 +1,144 @@
+//@version=5
+// =============================================================================
+//  Session Liquidity Lite  |  Asian / London / New York session highs & lows
+//                            + Previous Day High / Low
+//
+//  What it does
+//  - Shades the Asian, London and New York sessions (times editable, any timezone).
+//  - Tracks each session's high and low and, once the session ends, extends
+//    those levels to the right as "liquidity" lines until price trades through
+//    them (a liquidity sweep) or the level expires.
+//  - Plots the Previous Day High (PDH) and Previous Day Low (PDL).
+//  - Optional markers and alerts when a level is swept.
+//
+//  Works best on intraday charts (1m - 1h).
+//  Educational tool only - not financial advice.
+//  MIT License. Lite edition of a larger indicator pack:
+//  https://nebularis480.gumroad.com/l/xyjoq
+// =============================================================================
+indicator("Session Liquidity Lite (Sessions + PDH/PDL)", shorttitle = "Session Liq Lite", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+// ---------- Inputs ----------
+grpTz = "Timezone"
+tz = input.string("America/New_York", "Session timezone", options = ["America/New_York", "UTC", "Europe/London", "Asia/Taipei", "Asia/Tokyo", "Asia/Singapore", "Australia/Sydney"], group = grpTz, tooltip = "All session times below are read in this timezone. Note: exchange time is used for daylight-saving changes.")
+
+grpS = "Sessions"
+showAsia   = input.bool(true, "Asian session", inline = "a", group = grpS)
+asiaSess   = input.session("2000-0000", "", inline = "a", group = grpS)
+asiaCol    = input.color(color.new(color.purple, 88), "", inline = "a", group = grpS)
+showLondon = input.bool(true, "London session", inline = "l", group = grpS)
+lonSess    = input.session("0200-0500", "", inline = "l", group = grpS)
+lonCol     = input.color(color.new(color.teal, 88), "", inline = "l", group = grpS)
+showNY     = input.bool(true, "New York session", inline = "n", group = grpS)
+nySess     = input.session("0830-1100", "", inline = "n", group = grpS)
+nyCol      = input.color(color.new(color.orange, 88), "", inline = "n", group = grpS)
+showSessBox = input.bool(true, "Shade session boxes", group = grpS)
+
+grpL = "Liquidity levels"
+extendLevels = input.bool(true, "Extend session highs/lows as liquidity lines", group = grpL)
+removeOnSweep = input.bool(true, "Stop a line once it is swept", group = grpL)
+maxAgeBars   = input.int(300, "Max bars to keep an unswept level", minval = 10, maxval = 5000, group = grpL)
+showSweepMark = input.bool(true, "Mark liquidity sweeps", group = grpL)
+showSessLabels = input.bool(true, "Label session levels (AH/AL, LH/LL, NH/NL)", group = grpL)
+
+grpD = "Previous day"
+showPD = input.bool(true, "Show Previous Day High / Low", group = grpD)
+pdCol  = input.color(color.new(color.gray, 0), "PDH / PDL color", group = grpD)
+
+// ---------- Session detection ----------
+inAsia   = not na(time(timeframe.period, asiaSess, tz))
+inLondon = not na(time(timeframe.period, lonSess, tz))
+inNY     = not na(time(timeframe.period, nySess, tz))
+
+bgcolor(showAsia and inAsia ? asiaCol : na, title = "Asian session")
+bgcolor(showLondon and inLondon ? lonCol : na, title = "London session")
+bgcolor(showNY and inNY ? nyCol : na, title = "New York session")
+
+// ---------- Level storage ----------
+var line[]  lvlLines  = array.new_line()
+var bool[]  lvlIsHigh = array.new_bool()
+var int[]   lvlStart  = array.new_int()
+var string[] lvlTag   = array.new_string()
+
+f_addLevel(float price, bool isHigh, string tag, color col) =>
+    ln = line.new(bar_index, price, bar_index + 1, price, color = col, style = line.style_dashed, width = 1)
+    array.push(lvlLines, ln)
+    array.push(lvlIsHigh, isHigh)
+    array.push(lvlStart, bar_index)
+    array.push(lvlTag, tag)
+    if showSessLabels
+        label.new(bar_index, price, tag + " " + str.tostring(price, format.mintick), style = isHigh ? label.style_label_down : label.style_label_up, color = color.new(col, 80), textcolor = col, size = size.tiny)
+    if array.size(lvlLines) > 200
+        line.delete(array.shift(lvlLines))
+        array.shift(lvlIsHigh)
+        array.shift(lvlStart)
+        array.shift(lvlTag)
+
+// Per-session running high / low and box
+f_session(bool inSess, bool enabled, string hiTag, string loTag, color col) =>
+    var float sHigh = na
+    var float sLow = na
+    var box sBox = na
+    started = inSess and not inSess[1]
+    ended = not inSess and inSess[1]
+    if started
+        sHigh := high
+        sLow := low
+        if showSessBox and enabled
+            sBox := box.new(bar_index, high, bar_index, low, border_color = color.new(col, 60), bgcolor = color.new(col, 96))
+    else if inSess
+        sHigh := math.max(nz(sHigh, high), high)
+        sLow := math.min(nz(sLow, low), low)
+        if showSessBox and enabled and not na(sBox)
+            box.set_top(sBox, math.max(box.get_top(sBox), high))
+            box.set_bottom(sBox, math.min(box.get_bottom(sBox), low))
+            box.set_right(sBox, bar_index)
+    if ended and enabled and extendLevels and not na(sHigh)
+        f_addLevel(sHigh, true, hiTag, col)
+        f_addLevel(sLow, false, loTag, col)
+    true
+
+f_session(inAsia, showAsia, "AH", "AL", color.purple)
+f_session(inLondon, showLondon, "LH", "LL", color.teal)
+f_session(inNY, showNY, "NH", "NL", color.orange)
+
+// ---------- Manage levels: extend, sweep, expire ----------
+sweptHigh = false
+sweptLow = false
+if array.size(lvlLines) > 0
+    for i = array.size(lvlLines) - 1 to 0
+        ln = array.get(lvlLines, i)
+        isHigh = array.get(lvlIsHigh, i)
+        startBar = array.get(lvlStart, i)
+        lvl = line.get_y1(ln)
+        active = line.get_x2(ln) >= bar_index - 1 or line.get_x2(ln) == bar_index
+        alreadyClosed = line.get_x2(ln) < bar_index
+        if not alreadyClosed
+            swept = isHigh ? high > lvl : low < lvl
+            if swept and removeOnSweep
+                line.set_x2(ln, bar_index)
+                if isHigh
+                    sweptHigh := true
+                else
+                    sweptLow := true
+                if showSweepMark
+                    label.new(bar_index, isHigh ? high : low, "sweep", style = isHigh ? label.style_triangledown : label.style_triangleup, color = color.new(color.red, 100), textcolor = color.new(color.red, 10), size = size.tiny)
+            else if bar_index - startBar > maxAgeBars
+                line.set_x2(ln, bar_index)
+            else
+                line.set_x2(ln, bar_index + 1)
+
+// ---------- Previous day high / low (no repaint: previous completed daily bar) ----------
+pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+plot(showPD ? pdh : na, "Previous Day High", color = pdCol, style = plot.style_stepline, linewidth = 1)
+plot(showPD ? pdl : na, "Previous Day Low", color = pdCol, style = plot.style_stepline, linewidth = 1)
+
+pdhSwept = showPD and high > pdh and high[1] <= pdh[1]
+pdlSwept = showPD and low < pdl and low[1] >= pdl[1]
+
+// ---------- Alerts ----------
+alertcondition(sweptHigh, "Session high swept", "A session high liquidity level was swept on {{ticker}} ({{interval}})")
+alertcondition(sweptLow, "Session low swept", "A session low liquidity level was swept on {{ticker}} ({{interval}})")
+alertcondition(pdhSwept, "Previous Day High swept", "Previous Day High swept on {{ticker}} ({{interval}})")
+alertcondition(pdlSwept, "Previous Day Low swept", "Previous Day Low swept on {{ticker}} ({{interval}})")
