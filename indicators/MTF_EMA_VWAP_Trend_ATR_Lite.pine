@@ -1,0 +1,138 @@
+//@version=5
+// =====================================================================================
+//  MTF EMA & VWAP Trend + ATR Risk Levels (Lite)
+//  Non-repainting multi-timeframe trend filter with session VWAP bands and ATR-based
+//  stop-loss / take-profit risk levels for structured pre-trade planning.
+//
+//  Educational tool only — not financial advice.
+// =====================================================================================
+indicator("MTF EMA & VWAP Trend + ATR Risk Levels (Lite)", shorttitle = "MTF Trend ATR Lite", overlay = true)
+
+// ---------- Inputs ----------
+grpE = "Moving Averages"
+emaFastLen = input.int(20, "Fast EMA Length", minval = 1, group = grpE)
+emaSlowLen = input.int(50, "Slow EMA Length", minval = 1, group = grpE)
+useHTF     = input.bool(true, "Use Higher-Timeframe EMA Filter", group = grpE)
+htf        = input.timeframe("240", "Higher Timeframe", group = grpE)
+htfLen     = input.int(50, "HTF EMA Length", minval = 1, group = grpE)
+
+grpV = "Session VWAP"
+showVwap  = input.bool(true, "Show Session VWAP", group = grpV)
+vwapSrc   = input.source(hlc3, "VWAP Source", group = grpV)
+showBands = input.bool(true, "Show 1x StdDev Bands", group = grpV)
+bandMult1 = input.float(1.0, "Band #1 Multiplier", minval = 0.1, step = 0.1, group = grpV)
+
+grpA = "ATR Risk Levels"
+atrLen   = input.int(14, "ATR Length", minval = 1, group = grpA)
+slMult   = input.float(1.5, "Stop-Loss ATR Multiplier", minval = 0.1, step = 0.1, group = grpA)
+tp1Mult  = input.float(1.5, "TP1 (x Risk)", minval = 0.1, step = 0.1, group = grpA)
+tp2Mult  = input.float(3.0, "TP2 (x Risk)", minval = 0.1, step = 0.1, group = grpA)
+showPlan = input.bool(true, "Draw SL / TP Levels on Fresh Signals", group = grpA)
+planBars = input.int(15, "Level Length (Bars)", minval = 3, maxval = 100, group = grpA)
+
+grpD = "Dashboard"
+showDash = input.bool(true, "Show Trend Dashboard", group = grpD)
+dashPos  = input.string("Top Right", "Position", options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"], group = grpD)
+
+// ---------- Calculations ----------
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+
+// Non-repainting HTF EMA using confirmed prior HTF bar with lookahead off
+htfEma = request.security(syminfo.tickerid, htf, ta.ema(close, htfLen)[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+vwapVal = ta.vwap(vwapSrc)
+
+// Daily volume-weighted standard deviation
+var float sumPV  = 0.0
+var float sumPV2 = 0.0
+var float sumV   = 0.0
+if timeframe.change("D")
+    sumPV  := 0.0
+    sumPV2 := 0.0
+    sumV   := 0.0
+sumPV  += vwapSrc * volume
+sumPV2 += vwapSrc * vwapSrc * volume
+sumV   += volume
+float vwapVar = sumV > 0 ? math.max(sumPV2 / sumV - math.pow(sumPV / sumV, 2), 0.0) : 0.0
+float vwapDev = math.sqrt(vwapVar)
+vwapUp1 = vwapVal + vwapDev * bandMult1
+vwapLo1 = vwapVal - vwapDev * bandMult1
+
+atrVal = ta.atr(atrLen)
+
+// ---------- Trend State ----------
+bool htfBull  = not useHTF or close > htfEma
+bool htfBear  = not useHTF or close < htfEma
+bool vwapBull = not showVwap or close > vwapVal
+bool vwapBear = not showVwap or close < vwapVal
+
+bool bull    = emaFast > emaSlow and close > emaSlow and htfBull and vwapBull
+bool bear    = emaFast < emaSlow and close < emaSlow and htfBear and vwapBear
+int  trend   = bull ? 1 : bear ? -1 : 0
+bool newBull = bull and not bull[1]
+bool newBear = bear and not bear[1]
+
+// ---------- Plots ----------
+plot(emaFast, "Fast EMA", color = color.new(color.orange, 0), linewidth = 2)
+plot(emaSlow, "Slow EMA", color = color.new(color.blue, 0), linewidth = 2)
+plot(useHTF ? htfEma : na, "HTF EMA", color = color.new(color.purple, 0), linewidth = 2, style = plot.style_linebr)
+
+plot(showVwap ? vwapVal : na, "Session VWAP", color = color.new(color.yellow, 0), linewidth = 2)
+up1 = plot(showVwap and showBands ? vwapUp1 : na, "VWAP Upper 1x", color = color.new(color.gray, 45))
+lo1 = plot(showVwap and showBands ? vwapLo1 : na, "VWAP Lower 1x", color = color.new(color.gray, 45))
+fill(up1, lo1, color = color.new(color.gray, 94), title = "VWAP Band Fill")
+
+barcolor(bull ? color.new(color.teal, 30) : bear ? color.new(color.red, 30) : na, title = "Trend Bar Color")
+
+plotshape(newBull, "New Bullish Alignment", shape.triangleup, location.belowbar, color.new(color.teal, 0), size = size.small, text = "L")
+plotshape(newBear, "New Bearish Alignment", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.small, text = "S")
+
+// ---------- ATR Stop & Target Overlay ----------
+var line  lnSL   = na
+var line  lnTP1  = na
+var line  lnTP2  = na
+var label lbPlan = na
+
+f_level(float y, color c, string style_) =>
+    line.new(bar_index, y, bar_index + planBars, y, color = c, style = style_ == "dash" ? line.style_dashed : line.style_solid, width = 2)
+
+if showPlan and (newBull or newBear)
+    line.delete(lnSL)
+    line.delete(lnTP1)
+    line.delete(lnTP2)
+    label.delete(lbPlan)
+    float risk  = atrVal * slMult
+    float entry = close
+    float sl    = newBull ? entry - risk : entry + risk
+    float tp1   = newBull ? entry + risk * tp1Mult : entry - risk * tp1Mult
+    float tp2   = newBull ? entry + risk * tp2Mult : entry - risk * tp2Mult
+    lnSL  := f_level(sl, color.red, "dash")
+    lnTP1 := f_level(tp1, color.green, "solid")
+    lnTP2 := f_level(tp2, color.green, "dash")
+    string dir = newBull ? "LONG" : "SHORT"
+    string txt = dir + "\nEntry: " + str.tostring(entry, format.mintick) + "\nSL: " + str.tostring(sl, format.mintick) + "\nTP1: " + str.tostring(tp1, format.mintick) + " (" + str.tostring(tp1Mult, "#.##") + "R)\nTP2: " + str.tostring(tp2, format.mintick) + " (" + str.tostring(tp2Mult, "#.##") + "R)"
+    lbPlan := label.new(bar_index + planBars, tp2, txt, style = newBull ? label.style_label_down : label.style_label_up, color = color.new(newBull ? color.teal : color.red, 15), textcolor = color.white, size = size.small, textalign = text.align_left)
+
+// ---------- Dashboard ----------
+pos = dashPos == "Top Right" ? position.top_right : dashPos == "Bottom Right" ? position.bottom_right : dashPos == "Top Left" ? position.top_left : position.bottom_left
+var table dash = table.new(pos, 2, 5, bgcolor = color.new(color.black, 20), border_color = color.new(color.gray, 60), border_width = 1, frame_color = color.new(color.gray, 60), frame_width = 1)
+
+if showDash and barstate.islast
+    string tTxt = trend == 1 ? "BULLISH" : trend == -1 ? "BEARISH" : "NEUTRAL"
+    color  tCol = trend == 1 ? color.teal : trend == -1 ? color.red : color.gray
+    table.cell(dash, 0, 0, "Trend", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 0, tTxt, text_color = color.white, bgcolor = tCol, text_size = size.small)
+    table.cell(dash, 0, 1, "EMA " + str.tostring(emaFastLen) + "/" + str.tostring(emaSlowLen), text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 1, emaFast > emaSlow ? "Fast > Slow" : "Fast < Slow", text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 2, "HTF EMA", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 2, useHTF ? (close > htfEma ? "Above" : "Below") : "Off", text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 3, "VWAP", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 3, showVwap ? (close > vwapVal ? "Above" : "Below") : "Off", text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 4, "ATR(" + str.tostring(atrLen) + ")", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 4, str.tostring(atrVal, format.mintick) + " | SL " + str.tostring(atrVal * slMult, format.mintick), text_color = color.white, text_size = size.small)
+
+// ---------- Alerts ----------
+alertcondition(newBull, title = "New Bullish Alignment", message = "MTF EMA/VWAP trend turned BULLISH.")
+alertcondition(newBear, title = "New Bearish Alignment", message = "MTF EMA/VWAP trend turned BEARISH.")
+alertcondition(ta.cross(close, vwapVal), title = "VWAP Cross", message = "Price crossed Session VWAP.")
