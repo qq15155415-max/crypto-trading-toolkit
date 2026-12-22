@@ -16,8 +16,33 @@ Everything here runs locally or on TradingView. No API keys, no sign-ups, no dep
 |---|---|
 | [`indicators/session_liquidity_lite.pine`](indicators/session_liquidity_lite.pine) | Marks the **Asian, London and New York sessions**, draws each session's high/low and extends them as **liquidity levels** until swept, plots **Previous Day High / Low (PDH/PDL)**, marks sweeps and provides alerts. |
 | [`indicators/atr_risk_position_sizer_lite.pine`](indicators/atr_risk_position_sizer_lite.pine) | **ATR-based dynamic stop-loss** distance plus an on-chart table: risk amount, position size (units & notional), margin at your leverage, estimated liquidation distance and a leverage warning. |
+| [`indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine`](indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine) | Non-repainting **MTF EMA & session VWAP trend filter** with **1x StdDev bands**, an **ATR stop-loss / TP1 / TP2** overlay, a live trend dashboard and alerts. Works on the **TradingView Free** plan. |
 | [`tools/futures_position_calculator.py`](tools/futures_position_calculator.py) | Python 3 CLI for **USDT perpetual futures**: position size from risk %, margin, liquidation check, gross & **fee-adjusted R:R**, break-even win rate and **fee-adjusted net PnL** at TP and SL. |
 | [`checklists/pre_trade_risk_checklist.md`](checklists/pre_trade_risk_checklist.md) | Actionable **pre-trade risk management checklist**: risk, setup, costs & conditions, and trade plan. |
+
+### FREE indicator: MTF EMA & VWAP Trend + ATR Risk Levels (Lite)
+
+[`indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine`](indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine) is a free, open-source **TradingView Pine Script v5** overlay for structured pre-trade planning. It runs on the **TradingView Free** plan.
+
+**Features**
+
+- Non-repainting multi-timeframe trend filter: fast/slow EMA alignment plus a higher-timeframe EMA taken from the prior confirmed HTF bar (`lookahead` off).
+- Session VWAP with optional 1x volume-weighted standard-deviation bands.
+- ATR-based risk levels drawn on a fresh bullish or bearish alignment: stop-loss, TP1 and TP2, with an entry label.
+- Live trend dashboard (trend state, EMA stack, HTF EMA, VWAP side, ATR and stop distance).
+- Alerts for a new bullish alignment, a new bearish alignment, and a session VWAP cross.
+
+**繁中說明：** 這是免費、不重繪的多時間框架趨勢濾網。它結合快慢 EMA、較高時間框架 EMA（只用已確認的前一根 K 線）與當日 VWAP（含 1 倍標準差通道），並在新的多空對齊時用 ATR 畫出止損、TP1 與 TP2。圖表上有即時儀表板，並可設定多頭、空頭與 VWAP 穿越警報。僅供教育用途，並非投資建議。
+
+**Install in the Pine Editor (3 steps)**
+
+1. On [TradingView](https://www.tradingview.com/) (the Free plan is enough), open a chart and the **Pine Editor**.
+2. Copy all of [`indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine`](indicators/MTF_EMA_VWAP_Trend_ATR_Lite.pine), replace the editor template, then click **Save**.
+3. Click **Add to chart**. Turn the higher-timeframe filter, VWAP bands, ATR levels and dashboard on or off from the indicator settings.
+
+More free tools live on the [Crypto Hub](https://qq15155415-max.github.io/crypto-hub/). The full **$15 3-Indicator TradingView Pine v5 Pack** (Session Liquidity & Killzones, MTF EMA/VWAP Trend + ATR Stops, Volume Spike & FVG / Structure Scanner) is at [nebularis480.gumroad.com/l/xyjoq](https://nebularis480.gumroad.com/l/xyjoq).
+
+**Educational use only.** This indicator does not place orders and is **not financial advice (NFA)**. Crypto and leveraged trading can lose more than your margin. Do your own research.
 
 ## Quick start
 
